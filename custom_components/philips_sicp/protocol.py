@@ -243,7 +243,9 @@ class SICPClient:
             if not self.connected:
                 await self._reconnect()
             last_err: Exception | None = None
-            for attempt in range(retries + 1):
+            reconnected = False
+            attempt = 0
+            while attempt <= retries:
                 loop = asyncio.get_running_loop()
                 fut: asyncio.Future[SICPReply] = loop.create_future()
                 self._pending = _PendingRequest(fut, expect_code)
@@ -253,11 +255,7 @@ class SICPClient:
                     await self._writer.drain()
                     reply = await asyncio.wait_for(fut, RESPONSE_TIMEOUT)
                     return self._interpret(reply, expect_code)
-                except (ConnectionError, OSError) as err:
-                    # Socket died under us (e.g. Wi-Fi drop): mark it closed
-                    # so the next request opens a fresh connection.
-                    self._closed = True
-                    raise SICPConnectionError(str(err)) from err
+                # TimeoutError subclasses OSError (Python 3.11+): catch it first.
                 except asyncio.TimeoutError as err:
                     last_err = err
                     _LOGGER.debug(
@@ -266,7 +264,16 @@ class SICPClient:
                         attempt + 1,
                         retries + 1,
                     )
-                    continue
+                    attempt += 1
+                except (ConnectionError, OSError) as err:
+                    # Socket died under us (e.g. Wi-Fi drop, or the display
+                    # dropped an idle connection): reopen it once and resend.
+                    self._closed = True
+                    if reconnected:
+                        raise SICPConnectionError(str(err) or repr(err)) from err
+                    _LOGGER.debug("Socket error (%r), reconnecting", err)
+                    await self._reconnect()
+                    reconnected = True
                 finally:
                     self._pending = None
             raise SICPConnectionError(
