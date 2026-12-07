@@ -17,6 +17,7 @@ data: the display tells us directly what it actually implements.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -36,6 +37,8 @@ from .protocol import (
 _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_POLL_INTERVAL = timedelta(seconds=30)
+# How long after a power command to tolerate silence from the display.
+POWER_TRANSITION_TIME = 120  # seconds
 
 # Composite (non-Feature) values that get probed/polled the same way as
 # ordinary features, but are decoded by dedicated functions in
@@ -91,6 +94,7 @@ class SICPDisplayCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         self.supported: set[str] = set()
         self.supported_composite: set[str] = set()
         self._probed = False
+        self._power_transition_until = 0.0
 
     # -- capability probing -------------------------------------------------
 
@@ -146,10 +150,45 @@ class SICPDisplayCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     # -- polling --------------------------------------------------------
 
     async def _async_update_data(self) -> dict[str, dict[str, Any]]:
+        if time.monotonic() < self._power_transition_until:
+            # Display is booting or shutting down after a power command and
+            # answers nothing or NAVs: keep the optimistic state until it
+            # settles instead of flapping to unavailable.
+            try:
+                raw = await self.client.request(
+                    self.monitor_id, self.group_id, bytes([0x19]), expect_code=0x19
+                )
+            except (SICPNotAvailableError, SICPChecksumError, SICPConnectionError):
+                return dict(self.data or {})
+            reported = FEATURES_BY_KEY["power_state"].decode_report(raw)
+            expected = (self.data or {}).get("power_state")
+            if reported != expected:
+                return dict(self.data or {})
+            self._power_transition_until = 0.0
+
         if not self._probed:
             await self.async_probe_capabilities()
         data: dict[str, dict[str, Any]] = dict(self.data or {})
+
+        if "power_state" in self.supported:
+            # In standby most commands time out; poll power first and
+            # skip the rest while off, so the entity reads "off" rather
+            # than unavailable.
+            feature = FEATURES_BY_KEY["power_state"]
+            try:
+                raw = await self.client.request(
+                    self.monitor_id, self.group_id,
+                    bytes([feature.get_code]), expect_code=feature.get_code,
+                )
+            except (SICPNotAvailableError, SICPChecksumError, SICPConnectionError) as err:
+                raise UpdateFailed(f"{feature.name}: {err}") from err
+            data["power_state"] = feature.decode_report(raw)
+            if data["power_state"].get("value") == 1:
+                return data
+
         for key in self.supported:
+            if key == "power_state":
+                continue
             feature = FEATURES_BY_KEY[key]
             try:
                 raw = await self.client.request(
@@ -224,7 +263,26 @@ class SICPDisplayCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         return None if value is None else value == 2
 
     async def async_set_power(self, on: bool) -> None:
-        await self.async_write_feature("power_state", value=2 if on else 1)
+        """Send Power State Set without waiting for an ACK.
+
+        Observed on 55BDL4150D (Himalaya, Wi-Fi): the display never ACKs
+        0x18 and stops answering for ~30s after power off and ~65s after
+        power on while Android boots. Retrying would resend the command,
+        and waiting for the ACK would surface an error for a command that
+        worked. So: send once, assume it took effect, and let polling
+        confirm once the display answers again.
+        """
+        value = 2 if on else 1
+        try:
+            await self.client.request(
+                self.monitor_id, self.group_id, bytes([0x18, value]), retries=0
+            )
+        except SICPConnectionError:
+            pass  # expected: no ACK
+        self._power_transition_until = time.monotonic() + POWER_TRANSITION_TIME
+        data = dict(self.data or {})
+        data["power_state"] = {"value": value}
+        self.async_set_updated_data(data)
 
     @property
     def current_source_code(self) -> int | None:

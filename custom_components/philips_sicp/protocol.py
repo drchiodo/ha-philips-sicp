@@ -36,6 +36,7 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_PORT = 5000
 RESPONSE_TIMEOUT = 0.5  # seconds, per spec section 2.2
 MAX_RETRIES = 2
+RECONNECT_TIMEOUT = 5  # seconds
 
 ACK = 0x06
 NACK = 0x15
@@ -174,12 +175,24 @@ class SICPClient:
         self._reader = None
         self._writer = None
 
+    async def _reconnect(self) -> None:
+        """Drop the dead socket, if any, and open a new one."""
+        await self.disconnect()
+        self._frame_reader = _FrameReader()
+        try:
+            await asyncio.wait_for(self.connect(), RECONNECT_TIMEOUT)
+        except (asyncio.TimeoutError, OSError) as err:
+            self._closed = True
+            raise SICPConnectionError(f"Reconnect failed: {err}") from err
+        _LOGGER.debug("Reconnected to %s:%s", self._host, self._port)
+
     async def _read_loop(self) -> None:
         assert self._reader is not None
         try:
             while True:
                 chunk = await self._reader.read(4096)
                 if not chunk:
+                    self._closed = True
                     self._fail_pending(SICPConnectionError("Connection closed"))
                     return
                 for reply in self._frame_reader.feed(chunk):
@@ -187,6 +200,7 @@ class SICPClient:
         except asyncio.CancelledError:
             raise
         except (ConnectionError, OSError) as err:
+            self._closed = True
             self._fail_pending(SICPConnectionError(str(err)))
 
     def _fail_pending(self, err: Exception) -> None:
@@ -215,21 +229,26 @@ class SICPClient:
         None; on success an empty bytes object is returned. Raises
         SICPNotAvailableError on NAV and SICPChecksumError on NACK.
         """
-        if not self.connected or self._writer is None:
-            raise SICPConnectionError("Not connected")
-
         frame = encode_frame(monitor_id, group, data)
         async with self._send_lock:
+            if not self.connected:
+                await self._reconnect()
             last_err: Exception | None = None
             for attempt in range(retries + 1):
                 loop = asyncio.get_running_loop()
                 fut: asyncio.Future[SICPReply] = loop.create_future()
                 self._pending = _PendingRequest(fut, expect_code)
                 try:
+                    assert self._writer is not None
                     self._writer.write(frame)
                     await self._writer.drain()
                     reply = await asyncio.wait_for(fut, RESPONSE_TIMEOUT)
                     return self._interpret(reply, expect_code)
+                except (ConnectionError, OSError) as err:
+                    # Socket died under us (e.g. Wi-Fi drop): mark it closed
+                    # so the next request opens a fresh connection.
+                    self._closed = True
+                    raise SICPConnectionError(str(err)) from err
                 except asyncio.TimeoutError as err:
                     last_err = err
                     _LOGGER.debug(
