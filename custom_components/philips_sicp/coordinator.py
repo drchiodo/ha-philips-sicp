@@ -16,6 +16,7 @@ data: the display tells us directly what it actually implements.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import timedelta
@@ -39,6 +40,18 @@ _LOGGER = logging.getLogger(__name__)
 DEFAULT_POLL_INTERVAL = timedelta(seconds=30)
 # How long after a power command to tolerate silence from the display.
 POWER_TRANSITION_TIME = 120  # seconds
+
+# Probing all 76 Get commands back to back hung the SICP service of a
+# 55BDL4150D (Himalaya): it answered NAV or nothing to every command
+# until the display was unplugged. Probe only the commands below, which
+# were checked one by one on that display, with a pause between them.
+PROBE_FEATURES = frozenset({
+    "model_number", "fw_version", "sicp_version", "platform_label",
+    "serial_number", "operating_hours", "temperature_1",
+    "power_state", "input_source", "volume", "mute",
+})
+PROBE_COMPOSITES = False
+PROBE_PAUSE = 0.2  # seconds between probe commands
 
 # Composite (non-Feature) values that get probed/polled the same way as
 # ordinary features, but are decoded by dedicated functions in
@@ -99,10 +112,11 @@ class SICPDisplayCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
     # -- capability probing -------------------------------------------------
 
     async def async_probe_capabilities(self) -> None:
-        """Send every Get command once and record what this display supports."""
+        """Send each probed Get command once and record what this display supports."""
         for feature in FEATURES:
-            if feature.get_code is None:
+            if feature.get_code is None or feature.key not in PROBE_FEATURES:
                 continue
+            await asyncio.sleep(PROBE_PAUSE)
             try:
                 data = await self.client.request(
                     self.monitor_id,
@@ -124,7 +138,7 @@ class SICPDisplayCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
             self.data = self.data or {}
             self.data[feature.key] = feature.decode_report(data)
 
-        for key, getter in _COMPOSITE_PROBES:
+        for key, getter in _COMPOSITE_PROBES if PROBE_COMPOSITES else ():
             try:
                 value = await getter(self.client, self.monitor_id, self.group_id)
             except SICPNotAvailableError:
@@ -190,6 +204,7 @@ class SICPDisplayCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         for key in self.supported:
             if key == "power_state":
                 continue
+            await asyncio.sleep(PROBE_PAUSE)
             feature = FEATURES_BY_KEY[key]
             try:
                 raw = await self.client.request(
