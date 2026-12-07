@@ -42,13 +42,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ConfigEntryNotReady(f"Could not connect to {entry.data[CONF_HOST]}") from err
 
     coordinators: list[SICPDisplayCoordinator] = []
-    for display in entry.data[CONF_DISPLAYS]:
-        coordinator = SICPDisplayCoordinator(
-            hass, entry, client,
-            display[CONF_MONITOR_ID], display[CONF_GROUP_ID], display[CONF_NAME],
-        )
-        await coordinator.async_config_entry_first_refresh()
-        coordinators.append(coordinator)
+    try:
+        for display in entry.data[CONF_DISPLAYS]:
+            coordinator = SICPDisplayCoordinator(
+                hass, entry, client,
+                display[CONF_MONITOR_ID], display[CONF_GROUP_ID], display[CONF_NAME],
+            )
+            await coordinator.async_config_entry_first_refresh()
+            coordinators.append(coordinator)
+    except BaseException:
+        # Close the socket on any failure, cancellation included: displays
+        # serve one SICP client at a time, so a leaked connection blocks
+        # every later attempt until Home Assistant restarts.
+        await client.disconnect()
+        raise
 
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = coordinators

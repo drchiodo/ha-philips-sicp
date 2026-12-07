@@ -109,6 +109,7 @@ class SICPDisplayCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
                     self.group_id,
                     bytes([feature.get_code, *feature.get_extra]),
                     expect_code=feature.get_code,
+                    retries=0,  # 76 probes: retries on silent ones add up fast
                 )
             except SICPNotAvailableError:
                 _LOGGER.debug("%s: %s not supported (NAV)", self.display_name, feature.key)

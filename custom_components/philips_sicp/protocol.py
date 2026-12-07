@@ -211,6 +211,15 @@ class SICPClient:
         if self._pending is None or self._pending.future.done():
             _LOGGER.debug("Unsolicited SICP reply ignored: %s", reply)
             return
+        expect = self._pending.expect_code
+        if (
+            expect is not None
+            and reply.data
+            and reply.data[0] not in (0x00, expect)
+        ):
+            # A late report for an earlier, timed-out request.
+            _LOGGER.debug("Stale SICP reply ignored: %s", reply)
+            return
         self._pending.future.set_result(reply)
 
     async def request(
