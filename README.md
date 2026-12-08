@@ -59,6 +59,17 @@ Settings → Devices & Services → **Add Integration** → *Philips SICP*.
 Add more displays later, or set the PIN used by the "Open Admin Menu"
 button, from the integration's **Configure** options.
 
+The same options can trim and rename the media player's input sources.
+List one source per line as `Source = Name`, in the order you want them;
+sources left out are hidden, and an empty list shows them all:
+
+```
+HDMI 3 = Fire TV
+HDMI = Nintendo Switch
+HDMI 2 = CasaOS
+Custom = Dashboard
+```
+
 ## Entities
 
 Each display gets:

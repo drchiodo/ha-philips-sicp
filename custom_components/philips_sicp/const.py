@@ -8,6 +8,7 @@ CONF_MONITOR_ID = "monitor_id"
 CONF_GROUP_ID = "group_id"
 CONF_DISPLAYS = "displays"
 CONF_ADMIN_PIN = "admin_pin"
+CONF_SOURCE_NAMES = "source_names"
 
 DEFAULT_GROUP_ID = 0
 

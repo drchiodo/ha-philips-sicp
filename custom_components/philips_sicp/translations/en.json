@@ -33,17 +33,22 @@
     "step": {
       "init": {
         "title": "Philips SICP options",
-        "description": "Optionally add another daisy-chained display, or set the PIN used by the Open Admin Menu button.",
+        "description": "Optionally add another daisy-chained display, set the PIN used by the Open Admin Menu button, or choose which input sources the media player lists.",
         "data": {
           "monitor_id": "New display's Monitor ID (leave blank to skip)",
           "group_id": "Group ID",
           "name": "Name",
-          "admin_pin": "Admin menu PIN"
+          "admin_pin": "Admin menu PIN",
+          "source_names": "Input sources (one per line: Source = Name)"
+        },
+        "data_description": {
+          "source_names": "Lists only these sources, in this order, under the given names. Example: \"HDMI 3 = Fire TV\". Source names are the display's own (HDMI, HDMI 2, HDMI 3, Custom, Home / Launcher, ...). Leave empty to list every source."
         }
       }
     },
     "error": {
-      "monitor_not_responding": "No display responded with that Monitor ID/Group ID."
+      "monitor_not_responding": "No display responded with that Monitor ID/Group ID.",
+      "invalid_source_names": "Unknown source or repeated name. Use one line per source, e.g. \"HDMI 3 = Fire TV\"."
     }
   },
   "services": {

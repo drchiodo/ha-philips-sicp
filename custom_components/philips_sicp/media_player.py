@@ -11,10 +11,10 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import CONF_SOURCE_NAMES, DOMAIN
 from .coordinator import SICPDisplayCoordinator
 from .entity import SICPEntity
-from .features import INPUT_SOURCE_OPTIONS
+from .features import INPUT_SOURCE_OPTIONS, parse_source_names
 
 
 async def async_setup_entry(
@@ -30,6 +30,10 @@ class SICPMediaPlayer(SICPEntity, MediaPlayerEntity):
 
     def __init__(self, coordinator: SICPDisplayCoordinator) -> None:
         super().__init__(coordinator, "media_player")
+        self._sources = (
+            parse_source_names(coordinator.entry.options.get(CONF_SOURCE_NAMES, ""))
+            or INPUT_SOURCE_OPTIONS
+        )
 
     @property
     def supported_features(self) -> MediaPlayerEntityFeature:
@@ -55,11 +59,13 @@ class SICPMediaPlayer(SICPEntity, MediaPlayerEntity):
     @property
     def source(self) -> str | None:
         code = self.coordinator.current_source_code
-        return INPUT_SOURCE_OPTIONS.get(code) if code is not None else None
+        if code is None:
+            return None
+        return self._sources.get(code) or INPUT_SOURCE_OPTIONS.get(code)
 
     @property
     def source_list(self) -> list[str]:
-        return list(INPUT_SOURCE_OPTIONS.values())
+        return list(self._sources.values())
 
     @property
     def volume_level(self) -> float | None:
@@ -76,7 +82,7 @@ class SICPMediaPlayer(SICPEntity, MediaPlayerEntity):
         await self.coordinator.async_set_power(False)
 
     async def async_select_source(self, source: str) -> None:
-        for code, name in INPUT_SOURCE_OPTIONS.items():
+        for code, name in self._sources.items():
             if name == source:
                 await self.coordinator.async_select_source(code)
                 return

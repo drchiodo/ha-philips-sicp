@@ -17,15 +17,18 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PORT
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
 
 from .const import (
     CONF_ADMIN_PIN,
     CONF_DISPLAYS,
     CONF_GROUP_ID,
     CONF_MONITOR_ID,
+    CONF_SOURCE_NAMES,
     DEFAULT_GROUP_ID,
     DOMAIN,
 )
+from .features import parse_source_names
 from .protocol import DEFAULT_PORT, SICPClient, SICPConnectionError, SICPNotAvailableError
 
 _LOGGER = logging.getLogger(__name__)
@@ -143,7 +146,11 @@ class PhilipsSICPOptionsFlow(config_entries.OptionsFlow):
     ) -> FlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            new_display_id = user_input.get(CONF_MONITOR_ID)
+            try:
+                parse_source_names(user_input.get(CONF_SOURCE_NAMES, ""))
+            except ValueError:
+                errors[CONF_SOURCE_NAMES] = "invalid_source_names"
+            new_display_id = None if errors else user_input.get(CONF_MONITOR_ID)
             if new_display_id:
                 client = SICPClient(self.entry.data[CONF_HOST], self.entry.data[CONF_PORT])
                 try:
@@ -167,7 +174,11 @@ class PhilipsSICPOptionsFlow(config_entries.OptionsFlow):
                     )
             if not errors:
                 return self.async_create_entry(
-                    title="", data={CONF_ADMIN_PIN: user_input.get(CONF_ADMIN_PIN, "")}
+                    title="",
+                    data={
+                        CONF_ADMIN_PIN: user_input.get(CONF_ADMIN_PIN, ""),
+                        CONF_SOURCE_NAMES: user_input.get(CONF_SOURCE_NAMES, ""),
+                    },
                 )
 
         return self.async_show_form(
@@ -182,6 +193,10 @@ class PhilipsSICPOptionsFlow(config_entries.OptionsFlow):
                     vol.Optional(
                         CONF_ADMIN_PIN, default=self.entry.options.get(CONF_ADMIN_PIN, "")
                     ): str,
+                    vol.Optional(
+                        CONF_SOURCE_NAMES,
+                        default=self.entry.options.get(CONF_SOURCE_NAMES, ""),
+                    ): TextSelector(TextSelectorConfig(multiline=True)),
                 }
             ),
             errors=errors,

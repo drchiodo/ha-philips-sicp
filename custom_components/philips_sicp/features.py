@@ -67,6 +67,30 @@ INPUT_SOURCE_OPTIONS: dict[int, str] = {
     0x25: "USB Type-C 2",
 }
 
+def parse_source_names(text: str) -> dict[int, str]:
+    """Parse "Source = Name" lines into {source code: name}, in line order.
+
+    Source is a name from INPUT_SOURCE_OPTIONS, case-insensitive. A line
+    without "=" keeps the source's own name. Blank lines are ignored; an
+    empty text returns {} (meaning: show every source). Raises ValueError
+    on an unknown source or a repeated name.
+    """
+    codes = {name.casefold(): code for code, name in INPUT_SOURCE_OPTIONS.items()}
+    result: dict[int, str] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        source, _, alias = line.partition("=")
+        code = codes.get(source.strip().casefold())
+        if code is None:
+            raise ValueError(f"unknown source: {source.strip()}")
+        name = alias.strip() or INPUT_SOURCE_OPTIONS[code]
+        if name in result.values():
+            raise ValueError(f"repeated name: {name}")
+        result[code] = name
+    return result
+
+
 BOOT_SOURCE_OPTIONS: dict[int, str] = {0x00: "Last input", **INPUT_SOURCE_OPTIONS}
 
 FAILOVER_SOURCE_OPTIONS: dict[int, str] = {
